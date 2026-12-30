@@ -6,7 +6,7 @@ import { SERVER_CLINICAL_CASES, ServerClinicalCase } from './cases.ts';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const STORE_FILE = path.resolve(__dirname, 'custom-cases-store.json');
+const STORE_FILE = path.resolve(process.cwd(), 'server', 'data', 'custom-cases-store.json');
 
 interface CustomCaseStoreData {
   overrides: Record<string, ServerClinicalCase>;
