@@ -1,0 +1,261 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private student or staff profile document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 200 },
+        "university": { "type": "string", "maxLength": 160 },
+        "yearOfStudy": { "type": "string", "maxLength": 80 },
+        "preferredLanguage": { "type": "string", "enum": ["fr", "en"] },
+        "role": { "type": "string", "enum": ["student", "editor", "admin", "SUPER_ADMIN"] },
+        "disabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "role", "disabled", "createdAt", "updatedAt"]
+    },
+    "Submission": {
+      "title": "Clinical Case Submission",
+      "description": "Locked clinical case attempt submitted by a signed-in student.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "caseId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "caseTitle": { "type": "string", "maxLength": 240 },
+        "specialtyId": { "type": "string", "maxLength": 80 },
+        "specialtyName": { "type": "string", "maxLength": 120 },
+        "chapterName": { "type": "string", "maxLength": 160 },
+        "difficulty": { "type": "string", "enum": ["debutant", "intermediaire", "avance"] },
+        "scoreTotal": { "type": "number" },
+        "maxScore": { "type": "number" },
+        "needsHumanReview": { "type": "boolean" },
+        "studentAnswers": { "type": "object" },
+        "receiptSummary": { "type": "object" },
+        "submittedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "caseId", "caseTitle", "specialtyId", "scoreTotal", "maxScore", "submittedAt"]
+    },
+    "Favorite": {
+      "title": "Favorite Clinical Case",
+      "description": "Bookmarked clinical case belonging to a user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "caseId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "caseTitle": { "type": "string", "maxLength": 240 },
+        "specialtyId": { "type": "string", "maxLength": 80 },
+        "specialtyName": { "type": "string", "maxLength": 120 },
+        "difficulty": { "type": "string", "enum": ["debutant", "intermediaire", "avance"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "caseId", "caseTitle", "specialtyId", "createdAt"]
+    },
+    "DownloadLog": {
+      "title": "PDF Download Log",
+      "description": "Record of PDF documents downloaded by a user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "caseId": { "type": "string", "maxLength": 80 },
+        "caseTitle": { "type": "string", "maxLength": 240 },
+        "docType": { "type": "string", "enum": ["enonce", "correction"] },
+        "downloadedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "caseId", "caseTitle", "docType", "downloadedAt"]
+    },
+    "ViewedCase": {
+      "title": "Viewed Clinical Case",
+      "description": "Record of a clinical case opened by a user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "caseId": { "type": "string", "maxLength": 80 },
+        "caseTitle": { "type": "string", "maxLength": 240 },
+        "specialtyId": { "type": "string", "maxLength": 80 },
+        "viewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "caseId", "caseTitle", "specialtyId", "viewedAt"]
+    },
+    "MockExamRecord": {
+      "title": "Mock Exam History",
+      "description": "Completed mock exam session for a user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 200 },
+        "durationMinutes": { "type": "number" },
+        "scoreTotal": { "type": "number" },
+        "maxScore": { "type": "number" },
+        "caseCount": { "type": "number" },
+        "completedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "title", "scoreTotal", "maxScore", "caseCount", "completedAt"]
+    },
+    "AdminSpecialty": {
+      "title": "Specialty Override",
+      "description": "Admin-managed specialty configuration or addition.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nameFr": { "type": "string", "maxLength": 120 },
+        "nameEn": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["terminee", "en_cours", "non_commencee"] },
+        "order": { "type": "number" },
+        "enabled": { "type": "boolean" },
+        "parts": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nameFr", "status", "enabled", "updatedAt"]
+    },
+    "AdminVideo": {
+      "title": "Educational Video",
+      "description": "Admin-managed pedagogical video resource.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "titleFr": { "type": "string", "maxLength": 200 },
+        "titleEn": { "type": "string", "maxLength": 200 },
+        "descriptionFr": { "type": "string", "maxLength": 1000 },
+        "specialtyId": { "type": "string", "maxLength": 80 },
+        "duration": { "type": "string", "maxLength": 40 },
+        "source": { "type": "string", "maxLength": 120 },
+        "embedUrl": { "type": "string", "maxLength": 500 },
+        "isCorrectionOnly": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "titleFr", "specialtyId", "embedUrl", "isCorrectionOnly", "updatedAt"]
+    },
+    "SiteSettings": {
+      "title": "Site Settings",
+      "description": "Public site configuration editable by admin, including founder photo URL.",
+      "type": "object",
+      "properties": {
+        "founderPhotoUrl": { "type": "string", "maxLength": 600 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["updatedAt"]
+    },
+    "ClinicalCasePublic": {
+      "title": "Public Clinical Case Statement",
+      "description": "Non-spoiler clinical case metadata and statement. Published cases are publicly readable; drafts are restricted to editors/admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "maxLength": 40 },
+        "specialtyId": { "type": "string", "maxLength": 80 },
+        "specialtyNameFr": { "type": "string", "maxLength": 140 },
+        "chapterId": { "type": "string", "maxLength": 80 },
+        "chapterNameFr": { "type": "string", "maxLength": 200 },
+        "difficulty": { "type": "string", "enum": ["debutant", "intermediaire", "avance"] },
+        "isMultidisciplinary": { "type": "boolean" },
+        "titleFr": { "type": "string", "maxLength": 260 },
+        "estimatedMinutes": { "type": "number" },
+        "published": { "type": "boolean" },
+        "correctionStatus": { "type": "string", "enum": ["draft", "ai_draft", "validated"] },
+        "rubricVersion": { "type": "number" },
+        "patientProfileFr": { "type": "string", "maxLength": 1200 },
+        "observationFr": { "type": "string", "maxLength": 6000 },
+        "antecedentsFr": { "type": "array" },
+        "functionalSignsFr": { "type": "array" },
+        "clinicalExamFr": { "type": "array" },
+        "vitals": { "type": "array" },
+        "labsAvailable": { "type": "array" },
+        "imagingSummaryFr": { "type": "array" },
+        "questions": { "type": "array" },
+        "mediaUrl": { "type": "string", "maxLength": 600 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "specialtyId", "chapterId", "titleFr", "difficulty", "published", "correctionStatus", "rubricVersion", "updatedAt"]
+    },
+    "CaseCorrectionPrivate": {
+      "title": "Protected Case Correction & Rubric",
+      "description": "Private answers, rubric, and pedagogical correction restricted strictly to editors and admins.",
+      "type": "object",
+      "properties": {
+        "caseId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "correctionStatus": { "type": "string", "enum": ["draft", "ai_draft", "validated"] },
+        "rubricVersion": { "type": "number" },
+        "questionsRubric": { "type": "array" },
+        "correction": { "type": "object" },
+        "correctionVideoId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["caseId", "correctionStatus", "rubricVersion", "questionsRubric", "correction", "updatedAt"]
+    },
+    "AdminRoleEntry": {
+      "title": "Admin Role Registry Entry",
+      "description": "Elevated role grant managed exclusively by the SUPER_ADMIN owner.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "admin", "editor"] },
+        "grantedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private student profile documents."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRoleEntry" },
+      "description": "Privileged role markers managed exclusively by the SUPER_ADMIN principal administrator."
+    },
+    "/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/Submission" },
+      "description": "Locked clinical case attempts per user."
+    },
+    "/favorites/{favId}": {
+      "schema": { "$ref": "#/entities/Favorite" },
+      "description": "User favorite clinical cases."
+    },
+    "/downloads/{downloadId}": {
+      "schema": { "$ref": "#/entities/DownloadLog" },
+      "description": "User PDF download history."
+    },
+    "/viewedCases/{viewId}": {
+      "schema": { "$ref": "#/entities/ViewedCase" },
+      "description": "User viewed clinical cases."
+    },
+    "/mockExams/{examId}": {
+      "schema": { "$ref": "#/entities/MockExamRecord" },
+      "description": "User completed mock exams."
+    },
+    "/specialties/{specialtyId}": {
+      "schema": { "$ref": "#/entities/AdminSpecialty" },
+      "description": "Dynamic specialties and chapter configurations."
+    },
+    "/videos/{videoId}": {
+      "schema": { "$ref": "#/entities/AdminVideo" },
+      "description": "Pedagogical video library entries."
+    },
+    "/siteSettings/{docId}": {
+      "schema": { "$ref": "#/entities/SiteSettings" },
+      "description": "Site-wide settings such as founder photo URL."
+    },
+    "/clinicalCases/{caseId}": {
+      "schema": { "$ref": "#/entities/ClinicalCasePublic" },
+      "description": "Clinical case statements (published public read, drafts editor/admin only)."
+    },
+    "/caseCorrections/{caseId}": {
+      "schema": { "$ref": "#/entities/CaseCorrectionPrivate" },
+      "description": "Protected expected answers, rubrics, and corrections (strictly editor/admin only)."
+    }
+  }
+}

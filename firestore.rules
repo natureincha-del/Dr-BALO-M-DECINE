@@ -1,0 +1,302 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isEmailVerified() { return isSignedIn() && request.auth.token.email_verified == true; }
+    function isSuperAdmin() {
+      return isEmailVerified() && (
+        request.auth.token.email == 'coriapayafrica@gmail.com' ||
+        request.auth.token.role == 'SUPER_ADMIN'
+      );
+    }
+    function isSecondaryAdmin() {
+      return isEmailVerified() && request.auth.token.email == 'natureincha@gmail.com';
+    }
+    function isAdmin() {
+      return isSuperAdmin() || isSecondaryAdmin() || (
+        isEmailVerified() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in ['SUPER_ADMIN', 'admin']
+      );
+    }
+    function isEditor() {
+      return isAdmin() || (
+        isEmailVerified() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'editor'
+      );
+    }
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'disabled', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'university', 'yearOfStudy', 'preferredLanguage', 'role', 'disabled', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.email is string && data.email.size() <= 200
+        && data.role in ['student', 'editor', 'admin', 'SUPER_ADMIN']
+        && data.disabled is bool
+        && (!('university' in data) || (data.university is string && data.university.size() <= 160))
+        && (!('yearOfStudy' in data) || (data.yearOfStudy is string && data.yearOfStudy.size() <= 80))
+        && (!('preferredLanguage' in data) || data.preferredLanguage in ['fr', 'en'])
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidSubmission(data) {
+      return data.keys().hasAll(['id', 'userId', 'caseId', 'caseTitle', 'specialtyId', 'scoreTotal', 'maxScore', 'submittedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'caseId', 'caseTitle', 'specialtyId', 'specialtyName', 'chapterName', 'difficulty', 'scoreTotal', 'maxScore', 'needsHumanReview', 'studentAnswers', 'receiptSummary', 'submittedAt'])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.userId == request.auth.uid
+        && data.caseId is string && data.caseId.size() <= 80
+        && data.caseTitle is string && data.caseTitle.size() <= 240
+        && data.specialtyId is string && data.specialtyId.size() <= 80
+        && data.scoreTotal is number && data.scoreTotal >= 0 && data.scoreTotal <= 20
+        && data.maxScore is number && data.maxScore > 0 && data.maxScore <= 100
+        && data.submittedAt is string && data.submittedAt.size() <= 64
+        && (!('needsHumanReview' in data) || data.needsHumanReview is bool)
+        && (!('difficulty' in data) || data.difficulty in ['debutant', 'intermediaire', 'avance']);
+    }
+
+    function isValidFavorite(data) {
+      return data.keys().hasAll(['id', 'userId', 'caseId', 'caseTitle', 'specialtyId', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'caseId', 'caseTitle', 'specialtyId', 'specialtyName', 'difficulty', 'createdAt'])
+        && data.userId == request.auth.uid
+        && data.caseId is string && data.caseId.size() <= 80
+        && data.caseTitle is string && data.caseTitle.size() <= 240
+        && data.specialtyId is string && data.specialtyId.size() <= 80
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidDownload(data) {
+      return data.keys().hasAll(['id', 'userId', 'caseId', 'caseTitle', 'docType', 'downloadedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'caseId', 'caseTitle', 'docType', 'downloadedAt'])
+        && data.userId == request.auth.uid
+        && data.caseId is string && data.caseId.size() <= 80
+        && data.caseTitle is string && data.caseTitle.size() <= 240
+        && data.docType in ['enonce', 'correction']
+        && data.downloadedAt is string && data.downloadedAt.size() <= 64;
+    }
+
+    function isValidViewedCase(data) {
+      return data.keys().hasAll(['id', 'userId', 'caseId', 'caseTitle', 'specialtyId', 'viewedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'caseId', 'caseTitle', 'specialtyId', 'viewedAt'])
+        && data.userId == request.auth.uid
+        && data.caseId is string && data.caseId.size() <= 80
+        && data.caseTitle is string && data.caseTitle.size() <= 240
+        && data.specialtyId is string && data.specialtyId.size() <= 80
+        && data.viewedAt is string && data.viewedAt.size() <= 64;
+    }
+
+    function isValidMockExam(data) {
+      return data.keys().hasAll(['id', 'userId', 'title', 'scoreTotal', 'maxScore', 'caseCount', 'completedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'title', 'durationMinutes', 'scoreTotal', 'maxScore', 'caseCount', 'completedAt'])
+        && data.userId == request.auth.uid
+        && data.title is string && data.title.size() <= 200
+        && data.scoreTotal is number && data.scoreTotal >= 0
+        && data.maxScore is number && data.maxScore > 0
+        && data.caseCount is number && data.caseCount > 0 && data.caseCount <= 50
+        && data.completedAt is string && data.completedAt.size() <= 64;
+    }
+
+    function isValidSpecialty(data) {
+      return data.keys().hasAll(['id', 'nameFr', 'status', 'enabled', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'nameFr', 'nameEn', 'status', 'order', 'enabled', 'parts', 'updatedAt'])
+        && data.id is string && data.id.size() <= 80
+        && data.nameFr is string && data.nameFr.size() <= 120
+        && data.status in ['terminee', 'en_cours', 'non_commencee']
+        && data.enabled is bool
+        && data.updatedAt is string && data.updatedAt.size() <= 64
+        && (!('parts' in data) || (data.parts is list && data.parts.size() <= 20));
+    }
+
+    function isValidVideo(data) {
+      return data.keys().hasAll(['id', 'titleFr', 'specialtyId', 'embedUrl', 'isCorrectionOnly', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'titleFr', 'titleEn', 'descriptionFr', 'specialtyId', 'duration', 'source', 'embedUrl', 'isCorrectionOnly', 'updatedAt'])
+        && data.titleFr is string && data.titleFr.size() <= 200
+        && data.specialtyId is string && data.specialtyId.size() <= 80
+        && data.embedUrl is string && data.embedUrl.size() <= 500
+        && data.isCorrectionOnly is bool
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidSiteSettings(data) {
+      return data.keys().hasAll(['updatedAt'])
+        && data.keys().hasOnly(['founderPhotoUrl', 'updatedAt'])
+        && (!('founderPhotoUrl' in data) || (data.founderPhotoUrl is string && data.founderPhotoUrl.size() <= 600))
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidClinicalCasePublic(data) {
+      return data.keys().hasAll(['id', 'specialtyId', 'chapterId', 'titleFr', 'difficulty', 'published', 'correctionStatus', 'rubricVersion', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'code', 'specialtyId', 'specialtyNameFr', 'chapterId', 'chapterNameFr', 'difficulty', 'isMultidisciplinary', 'titleFr', 'estimatedMinutes', 'published', 'correctionStatus', 'rubricVersion', 'patientProfileFr', 'observationFr', 'antecedentsFr', 'functionalSignsFr', 'clinicalExamFr', 'vitals', 'labsAvailable', 'imagingSummaryFr', 'questions', 'mediaUrl', 'updatedAt', 'updatedBy'])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 80
+        && data.specialtyId is string && data.specialtyId.size() <= 80
+        && data.chapterId is string && data.chapterId.size() <= 80
+        && data.titleFr is string && data.titleFr.size() <= 260
+        && data.difficulty in ['debutant', 'intermediaire', 'avance']
+        && data.published is bool
+        && data.correctionStatus in ['draft', 'ai_draft', 'validated']
+        && data.rubricVersion is number && data.rubricVersion >= 1
+        && data.updatedAt is string && data.updatedAt.size() <= 64
+        && (data.published == false || data.correctionStatus == 'validated');
+    }
+
+    function isValidCaseCorrectionPrivate(data) {
+      return data.keys().hasAll(['caseId', 'correctionStatus', 'rubricVersion', 'questionsRubric', 'correction', 'updatedAt'])
+        && data.keys().hasOnly(['caseId', 'correctionStatus', 'rubricVersion', 'questionsRubric', 'correction', 'correctionVideoId', 'updatedAt', 'updatedBy'])
+        && data.caseId is string && data.caseId.size() > 0 && data.caseId.size() <= 80
+        && data.correctionStatus in ['draft', 'ai_draft', 'validated']
+        && data.rubricVersion is number && data.rubricVersion >= 1
+        && data.questionsRubric is list && data.questionsRubric.size() <= 20
+        && data.correction is map
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidAdminEntry(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'updatedAt', 'grantedBy'])
+        && data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128
+        && data.email is string && data.email.size() <= 200
+        && data.role in ['SUPER_ADMIN', 'admin', 'editor']
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120))
+        && (!('grantedBy' in data) || (data.grantedBy is string && data.grantedBy.size() <= 128))
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    // Users: strict PII isolation and immutable protection of SUPER_ADMIN
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isOwner(userId) && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && incoming().role == 'student'
+        && incoming().disabled == false;
+      allow update: if isValidId(userId) && isValidUserProfile(incoming()) && (
+        isSuperAdmin() ||
+        (
+          isAdmin() &&
+          existing().email != 'coriapayafrica@gmail.com' &&
+          existing().role != 'SUPER_ADMIN' &&
+          incoming().role in ['student', 'editor', 'admin']
+        ) || (
+          isOwner(userId) &&
+          incoming().uid == existing().uid &&
+          incoming().role == existing().role &&
+          incoming().disabled == existing().disabled &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'university', 'yearOfStudy', 'preferredLanguage', 'updatedAt'])
+        )
+      );
+      allow delete: if isValidId(userId) && isSuperAdmin()
+        && existing().email != 'coriapayafrica@gmail.com'
+        && existing().role != 'SUPER_ADMIN';
+    }
+
+    // Admins registry: exclusively managed by SUPER_ADMIN; principal SUPER_ADMIN cannot be removed or downgraded
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(adminUid) && isSuperAdmin() && isValidAdminEntry(incoming()) && incoming().uid == adminUid;
+      allow update: if isValidId(adminUid) && isSuperAdmin() && isValidAdminEntry(incoming()) && incoming().uid == adminUid
+        && (existing().email != 'coriapayafrica@gmail.com' || incoming().role == 'SUPER_ADMIN');
+      allow delete: if isValidId(adminUid) && isSuperAdmin()
+        && existing().email != 'coriapayafrica@gmail.com'
+        && existing().role != 'SUPER_ADMIN';
+    }
+
+    // Locked clinical case submissions
+    match /submissions/{submissionId} {
+      allow get: if isValidId(submissionId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(submissionId) && isSignedIn() && isValidSubmission(incoming()) && incoming().id == submissionId;
+      allow update: if isValidId(submissionId) && isAdmin() && isValidSubmission(incoming());
+      allow delete: if isValidId(submissionId) && isAdmin();
+    }
+
+    // Favorites
+    match /favorites/{favId} {
+      allow get: if isValidId(favId) && isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isValidId(favId) && isSignedIn() && isValidFavorite(incoming()) && incoming().id == favId;
+      allow update: if false;
+      allow delete: if isValidId(favId) && isSignedIn() && existing().userId == request.auth.uid;
+    }
+
+    // Download logs
+    match /downloads/{downloadId} {
+      allow get: if isValidId(downloadId) && isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isValidId(downloadId) && isSignedIn() && isValidDownload(incoming()) && incoming().id == downloadId;
+      allow update, delete: if false;
+    }
+
+    // Viewed cases
+    match /viewedCases/{viewId} {
+      allow get: if isValidId(viewId) && isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isValidId(viewId) && isSignedIn() && isValidViewedCase(incoming()) && incoming().id == viewId;
+      allow update: if isValidId(viewId) && isSignedIn() && isValidViewedCase(incoming()) && existing().userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['viewedAt']);
+      allow delete: if false;
+    }
+
+    // Mock exams
+    match /mockExams/{examId} {
+      allow get: if isValidId(examId) && isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isValidId(examId) && isSignedIn() && isValidMockExam(incoming()) && incoming().id == examId;
+      allow update, delete: if false;
+    }
+
+    // Publicly readable catalog overrides managed by Admin/Editor
+    match /specialties/{specialtyId} {
+      allow get: if isValidId(specialtyId);
+      allow list: if true;
+      allow create, update: if isValidId(specialtyId) && isEditor() && isValidSpecialty(incoming());
+      allow delete: if isValidId(specialtyId) && isAdmin();
+    }
+
+    // Public non-spoiler videos managed by Admin/Editor
+    match /videos/{videoId} {
+      allow get: if isValidId(videoId) && (existing().isCorrectionOnly == false || isEditor());
+      allow list: if resource.data.isCorrectionOnly == false || isEditor();
+      allow create, update: if isValidId(videoId) && isEditor() && isValidVideo(incoming());
+      allow delete: if isValidId(videoId) && isAdmin();
+    }
+
+    // Public site settings (founder photo URL) managed by Admin
+    match /siteSettings/{docId} {
+      allow get: if isValidId(docId);
+      allow list: if false;
+      allow create, update: if isValidId(docId) && isAdmin() && isValidSiteSettings(incoming());
+      allow delete: if false;
+    }
+
+    // Clinical case statements: students may read ONLY published & validated cases; drafts restricted to editors/admins
+    match /clinicalCases/{caseId} {
+      allow get: if isValidId(caseId) && ((existing().published == true && existing().correctionStatus == 'validated') || isEditor());
+      allow list: if (resource.data.published == true && resource.data.correctionStatus == 'validated') || isEditor();
+      allow create, update: if isValidId(caseId) && isEditor() && isValidClinicalCasePublic(incoming()) && incoming().id == caseId;
+      allow delete: if isValidId(caseId) && isAdmin();
+    }
+
+    // Protected rubrics, expected answers & corrections: STRICTLY editor/admin only — never readable by students!
+    match /caseCorrections/{caseId} {
+      allow get, list: if isEditor();
+      allow create, update: if isValidId(caseId) && isEditor() && isValidCaseCorrectionPrivate(incoming()) && incoming().caseId == caseId;
+      allow delete: if isValidId(caseId) && isAdmin();
+    }
+  }
+}

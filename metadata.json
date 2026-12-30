@@ -1,0 +1,6 @@
+{
+  "name": "DR BALO MÉDECINE",
+  "description": "Plateforme d'apprentissage médical et d'entraînement clinique par cas cliniques ouverts, notation IA /20, corrections pédagogiques et PDF universitaires en français. Le diagnostic avant tout.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
