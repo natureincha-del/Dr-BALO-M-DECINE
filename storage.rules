@@ -1,0 +1,62 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAuthorizedAdmin() {
+      return isEmailVerified() && (
+        request.auth.token.email == 'coriapayafrica@gmail.com' ||
+        request.auth.token.email == 'natureincha@gmail.com' ||
+        request.auth.token.role in ['SUPER_ADMIN', 'admin', 'editor']
+      );
+    }
+
+    // Educational videos uploaded by authorized admins (max 500 MB)
+    match /videos/{videoId}/{filename} {
+      allow read: if true;
+      allow write: if isAuthorizedAdmin()
+        && request.resource.size < 500 * 1024 * 1024
+        && (
+          request.resource.contentType.matches('video/.*') ||
+          request.resource.contentType == 'application/octet-stream'
+        );
+      allow delete: if isAuthorizedAdmin();
+    }
+
+    function isSuperAdmin() {
+      return isEmailVerified() && (
+        request.auth.token.email == 'coriapayafrica@gmail.com' ||
+        request.auth.token.role == 'SUPER_ADMIN'
+      );
+    }
+
+    // Video cover thumbnails (max 5 MB, images only)
+    match /covers/{videoId}/{filename} {
+      allow read: if true;
+      allow write: if isAuthorizedAdmin()
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+      allow delete: if isAuthorizedAdmin();
+    }
+
+    // Founder portrait in À propos (EXCLUSIVELY writable/deletable by SUPER_ADMIN)
+    match /founder/{filename} {
+      allow read: if true;
+      allow write: if isSuperAdmin()
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+      allow delete: if isSuperAdmin();
+    }
+  }
+}

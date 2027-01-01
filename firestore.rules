@@ -42,15 +42,22 @@ service cloud.firestore {
 
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'disabled', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'email', 'university', 'yearOfStudy', 'preferredLanguage', 'role', 'disabled', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'firstName', 'lastName', 'email', 'university', 'yearOfStudy', 'preferredLanguage', 'photoURL', 'blueBadge', 'blueBadgeSource', 'blueBadgeGrantedBy', 'blueBadgeUpdatedAt', 'role', 'disabled', 'createdAt', 'updatedAt'])
         && data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128
         && data.displayName is string && data.displayName.size() <= 120
+        && (!('firstName' in data) || (data.firstName is string && data.firstName.size() <= 80))
+        && (!('lastName' in data) || (data.lastName is string && data.lastName.size() <= 80))
         && data.email is string && data.email.size() <= 200
         && data.role in ['student', 'editor', 'admin', 'SUPER_ADMIN']
         && data.disabled is bool
         && (!('university' in data) || (data.university is string && data.university.size() <= 160))
         && (!('yearOfStudy' in data) || (data.yearOfStudy is string && data.yearOfStudy.size() <= 80))
         && (!('preferredLanguage' in data) || data.preferredLanguage in ['fr', 'en'])
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 220000))
+        && (!('blueBadge' in data) || data.blueBadge is bool)
+        && (!('blueBadgeSource' in data) || data.blueBadgeSource in ['auto', 'manual'])
+        && (!('blueBadgeGrantedBy' in data) || (data.blueBadgeGrantedBy is string && data.blueBadgeGrantedBy.size() <= 128))
+        && (!('blueBadgeUpdatedAt' in data) || (data.blueBadgeUpdatedAt is string && data.blueBadgeUpdatedAt.size() <= 64))
         && data.createdAt is string && data.createdAt.size() <= 64
         && data.updatedAt is string && data.updatedAt.size() <= 64;
     }
@@ -86,7 +93,7 @@ service cloud.firestore {
         && data.userId == request.auth.uid
         && data.caseId is string && data.caseId.size() <= 80
         && data.caseTitle is string && data.caseTitle.size() <= 240
-        && data.docType in ['enonce', 'correction']
+        && data.docType in ['enonce', 'correction', 'certificate']
         && data.downloadedAt is string && data.downloadedAt.size() <= 64;
     }
 
@@ -123,35 +130,90 @@ service cloud.firestore {
     }
 
     function isValidVideo(data) {
-      return data.keys().hasAll(['id', 'titleFr', 'specialtyId', 'embedUrl', 'isCorrectionOnly', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'titleFr', 'titleEn', 'descriptionFr', 'specialtyId', 'duration', 'source', 'embedUrl', 'isCorrectionOnly', 'updatedAt'])
+      return data.keys().hasAll(['id', 'titleFr', 'specialtyId', 'isCorrectionOnly', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'titleFr', 'titleEn', 'descriptionFr', 'descriptionEn', 'specialtyId', 'chapterId', 'duration', 'source', 'embedUrl', 'watchUrl', 'isCorrectionOnly', 'priceCoins', 'isPaid', 'prerequisiteLessonIds', 'thumbnailUrl', 'downloadable', 'isUploaded', 'storageProvider', 'storagePath', 'mimeType', 'fileSize', 'updatedAt'])
         && data.titleFr is string && data.titleFr.size() <= 200
         && data.specialtyId is string && data.specialtyId.size() <= 80
-        && data.embedUrl is string && data.embedUrl.size() <= 500
+        && (!('embedUrl' in data) || (data.embedUrl is string && data.embedUrl.size() <= 1500))
+        && (!('watchUrl' in data) || (data.watchUrl is string && data.watchUrl.size() <= 1500))
+        && (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 1500))
+        && (!('storageProvider' in data) || data.storageProvider in ['firebase_storage', 'server_disk', 'external'])
+        && (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 400))
+        && (!('isUploaded' in data) || data.isUploaded is bool)
+        && (!('mimeType' in data) || (data.mimeType is string && data.mimeType.size() <= 120))
+        && (!('fileSize' in data) || (data.fileSize is number && data.fileSize >= 0))
         && data.isCorrectionOnly is bool
         && data.updatedAt is string && data.updatedAt.size() <= 64;
     }
 
     function isValidSiteSettings(data) {
       return data.keys().hasAll(['updatedAt'])
-        && data.keys().hasOnly(['founderPhotoUrl', 'updatedAt'])
-        && (!('founderPhotoUrl' in data) || (data.founderPhotoUrl is string && data.founderPhotoUrl.size() <= 600))
+        && data.keys().hasOnly(['founderPhotoUrl', 'updatedAt', 'updatedBy'])
+        && (!('founderPhotoUrl' in data) || (data.founderPhotoUrl is string && data.founderPhotoUrl.size() <= 1500))
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 200))
         && data.updatedAt is string && data.updatedAt.size() <= 64;
     }
 
     function isValidClinicalCasePublic(data) {
       return data.keys().hasAll(['id', 'specialtyId', 'chapterId', 'titleFr', 'difficulty', 'published', 'correctionStatus', 'rubricVersion', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'code', 'specialtyId', 'specialtyNameFr', 'chapterId', 'chapterNameFr', 'difficulty', 'isMultidisciplinary', 'titleFr', 'estimatedMinutes', 'published', 'correctionStatus', 'rubricVersion', 'patientProfileFr', 'observationFr', 'antecedentsFr', 'functionalSignsFr', 'clinicalExamFr', 'vitals', 'labsAvailable', 'imagingSummaryFr', 'questions', 'mediaUrl', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['id', 'code', 'specialtyId', 'specialtyNameFr', 'chapterId', 'chapterNameFr', 'difficulty', 'academicYear', 'isMultidisciplinary', 'titleFr', 'estimatedMinutes', 'published', 'correctionStatus', 'rubricVersion', 'patientProfileFr', 'patientIdentityFr', 'chiefComplaintFr', 'historyFr', 'observationFr', 'antecedentsFr', 'functionalSignsFr', 'clinicalExamFr', 'vitals', 'labsAvailable', 'imagingSummaryFr', 'questions', 'mediaUrl', 'updatedAt', 'updatedBy'])
         && data.id is string && data.id.size() > 0 && data.id.size() <= 80
         && data.specialtyId is string && data.specialtyId.size() <= 80
         && data.chapterId is string && data.chapterId.size() <= 80
         && data.titleFr is string && data.titleFr.size() <= 260
         && data.difficulty in ['debutant', 'intermediaire', 'avance']
+        && (!('academicYear' in data) || (data.academicYear is int && data.academicYear >= 4 && data.academicYear <= 8))
         && data.published is bool
         && data.correctionStatus in ['draft', 'ai_draft', 'validated']
         && data.rubricVersion is number && data.rubricVersion >= 1
         && data.updatedAt is string && data.updatedAt.size() <= 64
         && (data.published == false || data.correctionStatus == 'validated');
+    }
+
+    function isValidUniversitySubject(data) {
+      return data.keys().hasAll(['id', 'userId', 'yearLevel', 'name', 'progressPercent', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'yearLevel', 'name', 'description', 'chapters', 'courses', 'pdfs', 'videos', 'exams', 'progressPercent', 'aiThemes', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.userId == request.auth.uid
+        && data.yearLevel is int && data.yearLevel >= 4 && data.yearLevel <= 8
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 160
+        && (!('description' in data) || (data.description is string && data.description.size() <= 1200))
+        && data.progressPercent is number && data.progressPercent >= 0 && data.progressPercent <= 100
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidUniversityCase(data) {
+      return data.keys().hasAll(['id', 'userId', 'subjectId', 'yearLevel', 'titleFr', 'difficulty', 'observationFr', 'questions', 'correction11', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'subjectId', 'subjectName', 'yearLevel', 'theme', 'titleFr', 'difficulty', 'patientProfileFr', 'observationFr', 'antecedentsFr', 'functionalSignsFr', 'clinicalExamFr', 'vitals', 'labsAvailable', 'imagingSummaryFr', 'questions', 'correction11', 'createdAt'])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.userId == request.auth.uid
+        && data.subjectId is string && data.subjectId.size() > 0 && data.subjectId.size() <= 128
+        && data.yearLevel is int && data.yearLevel >= 4 && data.yearLevel <= 8
+        && data.titleFr is string && data.titleFr.size() > 0 && data.titleFr.size() <= 260
+        && data.difficulty in ['debutant', 'intermediaire', 'avance']
+        && data.observationFr is string && data.observationFr.size() <= 6000
+        && data.questions is list && data.questions.size() <= 15
+        && data.correction11 is map
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidEsmeraldaSession(data) {
+      return data.keys().hasAll(['id', 'userId', 'status', 'costCoins', 'isFreeAdmin', 'openedAt', 'messageCount', 'messages', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'sessionNumber', 'title', 'status', 'costCoins', 'isFreeAdmin', 'openedAt', 'closedAt', 'closedReason', 'messageCount', 'messages', 'updatedAt'])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.userId == request.auth.uid
+        && (!('sessionNumber' in data) || (data.sessionNumber is int && data.sessionNumber >= 1))
+        && (!('title' in data) || (data.title is string && data.title.size() <= 200))
+        && data.status in ['open', 'closed']
+        && data.costCoins is number && data.costCoins >= 0 && data.costCoins <= 10000
+        && data.isFreeAdmin is bool
+        && data.openedAt is string && data.openedAt.size() <= 64
+        && (!('closedAt' in data) || (data.closedAt is string && data.closedAt.size() <= 64))
+        && (!('closedReason' in data) || data.closedReason in ['manual', 'auto_disconnect', 'replaced'])
+        && data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 500
+        && data.messages is list && data.messages.size() <= 500
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
     }
 
     function isValidCaseCorrectionPrivate(data) {
@@ -176,14 +238,15 @@ service cloud.firestore {
         && data.updatedAt is string && data.updatedAt.size() <= 64;
     }
 
-    // Users: strict PII isolation and immutable protection of SUPER_ADMIN
+    // Users: strict PII isolation and immutable protection of SUPER_ADMIN & blueBadge
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
       allow create: if isValidId(userId) && isOwner(userId) && isValidUserProfile(incoming())
         && incoming().uid == userId
         && incoming().role == 'student'
-        && incoming().disabled == false;
+        && incoming().disabled == false
+        && (!('blueBadge' in incoming()) || incoming().blueBadge == false);
       allow update: if isValidId(userId) && isValidUserProfile(incoming()) && (
         isSuperAdmin() ||
         (
@@ -197,12 +260,37 @@ service cloud.firestore {
           incoming().role == existing().role &&
           incoming().disabled == existing().disabled &&
           incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'university', 'yearOfStudy', 'preferredLanguage', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'firstName', 'lastName', 'university', 'yearOfStudy', 'preferredLanguage', 'photoURL', 'updatedAt'])
         )
       );
       allow delete: if isValidId(userId) && isSuperAdmin()
         && existing().email != 'coriapayafrica@gmail.com'
         && existing().role != 'SUPER_ADMIN';
+    }
+
+    function isValidPublicProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'photoURL', 'blueBadge', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'blueBadge', 'yearOfStudy', 'updatedAt'])
+        && data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.photoURL is string && data.photoURL.size() <= 220000
+        && data.blueBadge is bool
+        && (!('yearOfStudy' in data) || (data.yearOfStudy is string && data.yearOfStudy.size() <= 80))
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    // Minimal non-PII public profiles (avatars, display names & verified badge visible to all users)
+    match /publicProfiles/{userId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(userId) && isOwner(userId)
+        && isValidPublicProfile(incoming())
+        && incoming().uid == userId
+        && (
+          incoming().blueBadge == false ||
+          isSuperAdmin() ||
+          (exists(/databases/$(database)/documents/users/$(userId)) && get(/databases/$(database)/documents/users/$(userId)).data.blueBadge == true)
+        );
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
     }
 
     // Admins registry: exclusively managed by SUPER_ADMIN; principal SUPER_ADMIN cannot be removed or downgraded
@@ -276,11 +364,41 @@ service cloud.firestore {
       allow delete: if isValidId(videoId) && isAdmin();
     }
 
-    // Public site settings (founder photo URL) managed by Admin
+    // Public site settings: founder photo URL can ONLY be edited by SUPER_ADMIN
     match /siteSettings/{docId} {
       allow get: if isValidId(docId);
       allow list: if false;
-      allow create, update: if isValidId(docId) && isAdmin() && isValidSiteSettings(incoming());
+      allow create, update: if isValidId(docId) && isValidSiteSettings(incoming()) && (
+        (docId == 'founder' && isSuperAdmin()) ||
+        (docId != 'founder' && isAdmin())
+      );
+      allow delete: if docId == 'founder' && isSuperAdmin();
+    }
+
+    // Personal university subjects (strictly isolated per authenticated student uid)
+    match /universitySubjects/{subjectId} {
+      allow get: if isValidId(subjectId) && isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isValidId(subjectId) && isSignedIn() && isValidUniversitySubject(incoming()) && incoming().id == subjectId;
+      allow update: if isValidId(subjectId) && isSignedIn() && existing().userId == request.auth.uid && isValidUniversitySubject(incoming()) && incoming().id == subjectId && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(subjectId) && isSignedIn() && existing().userId == request.auth.uid;
+    }
+
+    // Personal AI-generated university clinical cases (strictly isolated per authenticated student uid)
+    match /universityCases/{caseId} {
+      allow get: if isValidId(caseId) && isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isValidId(caseId) && isSignedIn() && isValidUniversityCase(incoming()) && incoming().id == caseId;
+      allow update: if isValidId(caseId) && isSignedIn() && existing().userId == request.auth.uid && isValidUniversityCase(incoming()) && incoming().id == caseId && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(caseId) && isSignedIn() && existing().userId == request.auth.uid;
+    }
+
+    // Esmeralda private medical conversations: STRICTLY owner-only (never exposed to other students OR admins!)
+    match /esmeraldaSessions/{sessionId} {
+      allow get: if isValidId(sessionId) && isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isValidId(sessionId) && isSignedIn() && isValidEsmeraldaSession(incoming()) && incoming().id == sessionId;
+      allow update: if isValidId(sessionId) && isSignedIn() && existing().userId == request.auth.uid && isValidEsmeraldaSession(incoming()) && incoming().id == sessionId && incoming().openedAt == existing().openedAt;
       allow delete: if false;
     }
 

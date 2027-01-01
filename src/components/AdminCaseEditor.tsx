@@ -11,10 +11,13 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { generateAiDraftCorrection } from '../lib/api.ts';
+import { generateAiCorrection11Api, generateAiFullCaseProposalApi } from '../lib/api.ts';
 import {
+  ACADEMIC_YEAR_LABELS,
+  AcademicYear,
   AdminCasePayload,
   AdminCaseQuestion,
+  Correction11Sections,
   CorrectionStatus,
   DifficultyLevel,
   LabResultRow,
@@ -58,6 +61,10 @@ function createEmptyCase(specialties: Specialty[]): AdminCasePayload {
     isCustom: true,
     mediaUrl: '',
     correctionVideoId: '',
+    academicYear: 5,
+    patientIdentityFr: '',
+    chiefComplaintFr: '',
+    historyFr: '',
     patientProfileFr: '',
     observationFr: '',
     antecedentsFr: [],
@@ -127,6 +134,12 @@ export function AdminCaseEditor({
   const [labRows, setLabRows] = useState<LabResultRow[]>(initialCase?.labsAvailable?.[0]?.rows || []);
 
   const [aiLoading, setAiLoading] = useState(false);
+  const [fullCaseAiLoading, setFullCaseAiLoading] = useState(false);
+  const [topicHint, setTopicHint] = useState('');
+  const [showFullCaseModal, setShowFullCaseModal] = useState(false);
+  const [sections11, setSections11] = useState<Correction11Sections | null>(
+    initialCase?.correction.sections11 || null,
+  );
   const [aiWarning, setAiWarning] = useState<string | null>(
     initialCase?.correctionStatus === 'ai_draft'
       ? 'Ce cas contient un brouillon de correction généré par IA. Relisez et vérifiez chaque élément avant validation.'
@@ -198,6 +211,7 @@ export function AdminCaseEditor({
         keyTakeawaysFr: splitLines(takeawaysText),
         referencesFr: splitLines(refsText),
         medicalDisclaimerFr: form.correction.medicalDisclaimerFr || DEFAULT_DISCLAIMER,
+        ...(sections11 ? { sections11 } : {}),
       },
     };
   };
@@ -270,6 +284,27 @@ export function AdminCaseEditor({
     }));
   };
 
+  const applyCorrection11ToForm = (c11: Correction11Sections, refs: string[]) => {
+    setSections11(c11);
+    setForm((prev) => ({
+      ...prev,
+      correction: {
+        ...prev.correction,
+        diagnosisRetainedFr: c11.diagnosticPrincipalFr,
+        diagnosticReasoningFr: [c11.resumeCliniqueFr, c11.analyseSignesFr, c11.argumentsDiagnostiquesFr.join(' ; ')].filter(Boolean).join('\n\n'),
+        sections11: c11,
+      },
+    }));
+    setDiffText(
+      c11.diagnosticsDifferentielsFr.map((d) => `${d.name} :: ${d.distinguishing}`).join('\n'),
+    );
+    setExamsCorrText(c11.examensComplementairesFr.join('\n'));
+    setMgmtText([...c11.conduiteATenirFr, ...c11.principesTherapeutiquesFr].join('\n'));
+    setSurvText(c11.surveillanceComplicationsFr.join('\n'));
+    setTakeawaysText(c11.conclusionPedagogiqueFr);
+    setRefsText(refs.join('\n'));
+  };
+
   const handleGenerateAiDraft = async () => {
     setErrorMsg(null);
     if (!form.titleFr.trim() || !form.observationFr.trim() || form.questions.some((q) => !q.promptFr.trim())) {
@@ -288,12 +323,16 @@ export function AdminCaseEditor({
           ? payload.labsAvailable[0].rows.map((r) => `${r.param}: ${r.value} (réf ${r.refRange})`).join('; ')
           : undefined;
 
-      const generated = await generateAiDraftCorrection(token, {
+      const generated = await generateAiCorrection11Api(token, {
         titleFr: payload.titleFr,
+        academicYear: payload.academicYear,
         specialtyNameFr: payload.specialtyNameFr,
         chapterNameFr: payload.chapterNameFr,
         difficulty: payload.difficulty,
-        patientProfileFr: payload.patientProfileFr || 'Patient adulte',
+        patientIdentityFr: payload.patientIdentityFr,
+        chiefComplaintFr: payload.chiefComplaintFr,
+        historyFr: payload.historyFr,
+        patientProfileFr: payload.patientProfileFr || payload.patientIdentityFr || 'Patient adulte',
         observationFr: payload.observationFr,
         antecedentsFr: payload.antecedentsFr,
         functionalSignsFr: payload.functionalSignsFr,
@@ -325,26 +364,68 @@ export function AdminCaseEditor({
             rubricCriteriaFr: r.rubricCriteriaFr,
           };
         }),
-        correction: {
-          ...prev.correction,
-          diagnosisRetainedFr: generated.correction.diagnosisRetainedFr,
-          diagnosticReasoningFr: generated.correction.diagnosticReasoningFr,
-        },
       }));
-
-      setDiffText(
-        generated.correction.differentialDiagnosesFr.map((d) => `${d.name} :: ${d.distinguishing}`).join('\n'),
-      );
-      setExamsCorrText(generated.correction.complementaryExamsFr.join('\n'));
-      setMgmtText(generated.correction.managementFr.join('\n'));
-      setSurvText(generated.correction.surveillanceFr.join('\n'));
-      setTakeawaysText(generated.correction.keyTakeawaysFr.join('\n'));
-      setRefsText(generated.correction.referencesFr.join('\n'));
+      applyCorrection11ToForm(generated.correction11, generated.referencesFr || []);
       setAiWarning(generated.aiWarningNoteFr);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Erreur lors de la préparation IA.');
     } finally {
       setAiLoading(false);
+    }
+  };
+
+  const handleProposeFullCase = async () => {
+    setErrorMsg(null);
+    setFullCaseAiLoading(true);
+    try {
+      const token = await getIdToken();
+      if (!token) throw new Error('Session administrateur expirée. Reconnectez-vous.');
+      const res = await generateAiFullCaseProposalApi(token, {
+        academicYear: form.academicYear || 5,
+        specialtyNameFr: form.specialtyNameFr,
+        chapterNameFr: form.chapterNameFr || form.specialtyNameFr,
+        difficulty: form.difficulty,
+        topicHint: topicHint.trim() || undefined,
+      });
+      const p = res.proposal;
+      setForm((prev) => ({
+        ...prev,
+        titleFr: p.titleFr,
+        patientIdentityFr: p.patientIdentityFr,
+        patientProfileFr: p.patientProfileFr,
+        chiefComplaintFr: p.chiefComplaintFr,
+        historyFr: p.historyFr,
+        observationFr: p.observationFr,
+        vitals: p.vitals.length > 0 ? p.vitals : prev.vitals,
+        correctionStatus: 'ai_draft',
+        published: false,
+        questions: p.questions.map((q, idx) => ({
+          id: q.id || `q${idx + 1}`,
+          order: q.order || idx + 1,
+          promptFr: q.promptFr,
+          required: true,
+          maxPoints: q.maxPoints,
+          expectedAnswerFr: q.expectedAnswerFr,
+          rubricKeywordsFr: q.rubricKeywordsFr,
+          rubricCriteriaFr: q.rubricCriteriaFr,
+        })),
+      }));
+      setAntecedentsText(p.antecedentsFr.join('\n'));
+      setSignsText(p.functionalSignsFr.join('\n'));
+      setExamText(p.clinicalExamFr.join('\n'));
+      setLabTitle(p.labTitleFr || 'Bilan biologique initial');
+      setLabRows(p.labRows || []);
+      setImagingText((p.imagingSummaryFr || []).join('\n'));
+      applyCorrection11ToForm(p.correction11, p.referencesFr || []);
+      setAiWarning(
+        'Proposition complète générée par IA (statut : ai_draft). Vérifiez attentivement les valeurs cliniques, biologiques et la correction en 11 rubriques avant publication.',
+      );
+      setShowFullCaseModal(false);
+      setTopicHint('');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Erreur lors de la proposition complète IA.');
+    } finally {
+      setFullCaseAiLoading(false);
     }
   };
 
@@ -431,8 +512,16 @@ export function AdminCaseEditor({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => setShowFullCaseModal(true)}
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-xs font-bold text-white cursor-pointer"
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>Proposer un cas complet avec l’IA</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setPreviewOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-[#0A2351] hover:bg-slate-50 cursor-pointer"
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-[#0A2351] hover:bg-slate-50 cursor-pointer"
           >
             <Eye className="w-4 h-4" />
             <span>Aperçu</span>
@@ -534,6 +623,18 @@ export function AdminCaseEditor({
             />
           </div>
           <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Année universitaire</label>
+            <select
+              value={form.academicYear || 5}
+              onChange={(e) => setForm((p) => ({ ...p, academicYear: Number(e.target.value) as AcademicYear }))}
+              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+            >
+              {([4, 5, 6, 7, 8] as AcademicYear[]).map((yr) => (
+                <option key={yr} value={yr}>{ACADEMIC_YEAR_LABELS[yr].shortFr}</option>
+              ))}
+            </select>
+          </div>
+          <div>
             <label className="block text-xs font-semibold text-slate-600 mb-1">Difficulté</label>
             <select
               value={form.difficulty}
@@ -581,6 +682,28 @@ export function AdminCaseEditor({
       {/* Clinical Observation & Data */}
       <section className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
         <h3 className="text-base font-bold text-[#0A2351]">2. Observation clinique & Examen</h3>
+        <div className="grid md:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Identité / âge / sexe du patient</label>
+            <input
+              type="text"
+              value={form.patientIdentityFr || ''}
+              onChange={(e) => setForm((p) => ({ ...p, patientIdentityFr: e.target.value }))}
+              placeholder="Ex : Mme K., 48 ans, enseignante"
+              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Motif de consultation</label>
+            <input
+              type="text"
+              value={form.chiefComplaintFr || ''}
+              onChange={(e) => setForm((p) => ({ ...p, chiefComplaintFr: e.target.value }))}
+              placeholder="Ex : Dyspnée aiguë et douleur basi-thoracique droite"
+              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+            />
+          </div>
+        </div>
         <div>
           <label className="block text-xs font-semibold text-slate-600 mb-1">Profil du patient</label>
           <input
@@ -588,6 +711,16 @@ export function AdminCaseEditor({
             value={form.patientProfileFr}
             onChange={(e) => setForm((p) => ({ ...p, patientProfileFr: e.target.value }))}
             placeholder="Ex : Femme de 48 ans consultant aux urgences pour..."
+            className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-slate-600 mb-1">Histoire de la maladie</label>
+          <textarea
+            rows={2}
+            value={form.historyFr || ''}
+            onChange={(e) => setForm((p) => ({ ...p, historyFr: e.target.value }))}
+            placeholder="Début, mode évolutif, facteurs déclenchants, traitements déjà pris..."
             className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
           />
         </div>
@@ -700,7 +833,7 @@ export function AdminCaseEditor({
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0A2351] hover:bg-[#1557B0] disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
             >
               {aiLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4 text-[#F96A1B]" />}
-              <span>{aiLoading ? 'Génération IA...' : 'Préparer la correction avec l’IA'}</span>
+              <span>{aiLoading ? 'Génération IA (11 rubriques)...' : 'Générer la correction (11 rubriques) avec l’IA'}</span>
             </button>
             <button
               type="button"
@@ -814,6 +947,151 @@ export function AdminCaseEditor({
         </div>
       </section>
 
+      {/* Structured 11-section AI correction panel (editable, never auto-published) */}
+      {sections11 && (
+        <section className="bg-emerald-50/50 border border-emerald-200 rounded-2xl p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-bold text-[#0A2351]">5. Correction universitaire en 11 rubriques</h3>
+              <p className="text-xs text-emerald-800">
+                Générée à partir de vos données cliniques · modifiable librement avant validation humaine.
+              </p>
+            </div>
+          </div>
+          <div className="grid md:grid-cols-2 gap-3 text-xs">
+            <div className="md:col-span-2">
+              <label className="block font-bold text-[#0A2351] mb-1">1. Résumé clinique</label>
+              <textarea
+                rows={2}
+                value={sections11.resumeCliniqueFr}
+                onChange={(e) => setSections11((s) => (s ? { ...s, resumeCliniqueFr: e.target.value } : s))}
+                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg"
+              />
+            </div>
+            <div className="md:col-span-2">
+              <label className="block font-bold text-[#0A2351] mb-1">2. Analyse des signes cliniques et paracliniques</label>
+              <textarea
+                rows={2}
+                value={sections11.analyseSignesFr}
+                onChange={(e) => setSections11((s) => (s ? { ...s, analyseSignesFr: e.target.value } : s))}
+                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg"
+              />
+            </div>
+            <div className="md:col-span-2">
+              <label className="block font-bold text-[#0A2351] mb-1">3. Diagnostic principal</label>
+              <input
+                type="text"
+                value={sections11.diagnosticPrincipalFr}
+                onChange={(e) => setSections11((s) => (s ? { ...s, diagnosticPrincipalFr: e.target.value } : s))}
+                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block font-bold text-[#0A2351] mb-1">4. Arguments diagnostiques (1/ligne)</label>
+              <textarea
+                rows={3}
+                value={sections11.argumentsDiagnostiquesFr.join('\n')}
+                onChange={(e) => setSections11((s) => (s ? { ...s, argumentsDiagnostiquesFr: splitLines(e.target.value) } : s))}
+                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block font-bold text-[#0A2351] mb-1">7. Interprétation des résultats</label>
+              <textarea
+                rows={3}
+                value={sections11.interpretationResultatsFr}
+                onChange={(e) => setSections11((s) => (s ? { ...s, interpretationResultatsFr: e.target.value } : s))}
+                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block font-bold text-[#0A2351] mb-1">8. Conduite à tenir (1/ligne)</label>
+              <textarea
+                rows={3}
+                value={sections11.conduiteATenirFr.join('\n')}
+                onChange={(e) => setSections11((s) => (s ? { ...s, conduiteATenirFr: splitLines(e.target.value) } : s))}
+                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block font-bold text-[#0A2351] mb-1">9. Principes thérapeutiques (1/ligne)</label>
+              <textarea
+                rows={3}
+                value={sections11.principesTherapeutiquesFr.join('\n')}
+                onChange={(e) => setSections11((s) => (s ? { ...s, principesTherapeutiquesFr: splitLines(e.target.value) } : s))}
+                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block font-bold text-[#0A2351] mb-1">10. Surveillance & complications (1/ligne)</label>
+              <textarea
+                rows={2}
+                value={sections11.surveillanceComplicationsFr.join('\n')}
+                onChange={(e) => setSections11((s) => (s ? { ...s, surveillanceComplicationsFr: splitLines(e.target.value) } : s))}
+                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block font-bold text-[#0A2351] mb-1">11. Conclusion pédagogique</label>
+              <textarea
+                rows={2}
+                value={sections11.conclusionPedagogiqueFr}
+                onChange={(e) => setSections11((s) => (s ? { ...s, conclusionPedagogiqueFr: e.target.value } : s))}
+                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg"
+              />
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Full Case AI Proposal Modal */}
+      {showFullCaseModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-extrabold text-[#0A2351]">Proposer un cas complet avec l’IA</h3>
+              <button type="button" onClick={() => setShowFullCaseModal(false)} className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              L’IA rédigera une proposition complète en statut <strong>brouillon IA (ai_draft)</strong> pour{' '}
+              <strong>{ACADEMIC_YEAR_LABELS[form.academicYear || 5].shortFr}</strong> ·{' '}
+              <strong>{form.specialtyNameFr}</strong> · {form.chapterNameFr || 'chapitre actif'}.
+              Rien ne sera publié sans votre validation humaine.
+            </p>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Thème ou orientation souhaitée (optionnel)</label>
+              <input
+                type="text"
+                value={topicHint}
+                onChange={(e) => setTopicHint(e.target.value)}
+                placeholder="Ex : Choc septique à point de départ urinaire chez un diabétique"
+                className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-lg"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowFullCaseModal(false)}
+                className="px-4 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={fullCaseAiLoading}
+                onClick={handleProposeFullCase}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+              >
+                {fullCaseAiLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                <span>{fullCaseAiLoading ? 'Génération en cours...' : 'Générer le brouillon complet'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Preview Modal */}
       {previewOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true">
@@ -822,11 +1100,28 @@ export function AdminCaseEditor({
               <h3 className="text-lg font-extrabold text-[#0A2351]">Aperçu étudiant : {form.titleFr || '(Sans titre)'}</h3>
               <button type="button" onClick={() => setPreviewOpen(false)} className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"><X className="w-5 h-5" /></button>
             </div>
-            <p className="text-xs font-semibold text-[#1557B0]">{form.specialtyNameFr} · {form.chapterNameFr} · {form.difficulty}</p>
+            <p className="text-xs font-semibold text-[#1557B0]">
+              {ACADEMIC_YEAR_LABELS[form.academicYear || 5].shortFr} · {form.specialtyNameFr} · {form.chapterNameFr} · {form.difficulty}
+            </p>
             <div className="p-4 rounded-xl bg-[#F4F8FD] text-sm text-slate-800 space-y-2">
-              <p className="font-bold">{form.patientProfileFr}</p>
+              {form.patientIdentityFr && <p className="font-bold">{form.patientIdentityFr}</p>}
+              {form.chiefComplaintFr && <p className="text-xs font-semibold text-[#1557B0]">Motif : {form.chiefComplaintFr}</p>}
+              <p className="font-semibold">{form.patientProfileFr}</p>
+              {form.historyFr && <p className="whitespace-pre-line text-xs text-slate-700">{form.historyFr}</p>}
               <p className="whitespace-pre-line">{form.observationFr}</p>
             </div>
+            {labRows.some((r) => r.param.trim()) && (
+              <div className="text-xs border border-slate-200 rounded-xl overflow-hidden">
+                <p className="font-bold px-3 py-2 bg-slate-50">{labTitle}</p>
+                {labRows.filter((r) => r.param.trim()).map((r, i) => (
+                  <div key={i} className="grid grid-cols-3 px-3 py-1.5 border-t border-slate-100">
+                    <span>{r.param}</span>
+                    <span className="font-bold">{r.value}</span>
+                    <span className="text-slate-500">{r.refRange}</span>
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="space-y-2">
               <h4 className="text-sm font-bold text-[#0A2351]">Questions ouvertes (sans barème visible côté étudiant)</h4>
               {form.questions.map((q, i) => (

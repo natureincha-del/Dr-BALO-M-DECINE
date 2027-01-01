@@ -13,9 +13,12 @@ import {
   FavoritesPage,
   VideosPage,
 } from './pages/DashboardAndLibrary.tsx';
+import { EsmeraldaPage } from './pages/EsmeraldaPage.tsx';
+import { EvolutionPage } from './pages/EvolutionPage.tsx';
 import { HomePage } from './pages/HomePage.tsx';
 import { SpecialtiesPage, SpecialtyDetailPage } from './pages/SpecialtiesPage.tsx';
 import { MockExamPage, TrainingPage } from './pages/TrainingPage.tsx';
+import { UniversityPage } from './pages/UniversityPage.tsx';
 
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -100,8 +103,14 @@ function AppRouter() {
       return <TrainingPage />;
     case 'mock-exam':
       return <MockExamPage />;
+    case 'university':
+      return <UniversityPage />;
+    case 'esmeralda':
+      return <EsmeraldaPage />;
     case 'dashboard':
       return <DashboardPage />;
+    case 'evolution':
+      return <EvolutionPage />;
     case 'favorites':
       return <FavoritesPage />;
     case 'downloads':

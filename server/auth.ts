@@ -26,6 +26,14 @@ declare global {
   namespace Express {
     interface Request {
       adminUser?: VerifiedFirebaseUser;
+      authUser?: {
+        uid: string;
+        email: string;
+        emailVerified: boolean;
+        isSuperAdmin: boolean;
+        isAdmin: boolean;
+        isEditor: boolean;
+      };
     }
   }
 }
@@ -276,4 +284,37 @@ export async function requireSuperAdmin(req: Request, res: Response, next: NextF
     }
     next();
   });
+}
+
+export async function requireUser(req: Request, res: Response, next: NextFunction) {
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Connexion requise pour effectuer cette opération.' });
+    return;
+  }
+  const token = authHeader.slice(7).trim();
+  if (!token) {
+    res.status(401).json({ error: 'Jeton d’authentification manquant.' });
+    return;
+  }
+  try {
+    const verified = await verifyFirebaseIdToken(token);
+    if (!verified) {
+      res.status(401).json({ error: 'Session expirée ou jeton invalide.' });
+      return;
+    }
+    const resolved = resolveVerifiedRole(verified);
+    req.authUser = {
+      uid: verified.uid,
+      email: verified.email,
+      emailVerified: verified.emailVerified,
+      isSuperAdmin: Boolean(resolved?.isSuperAdmin),
+      isAdmin: resolved?.role === 'SUPER_ADMIN' || resolved?.role === 'admin',
+      isEditor: Boolean(resolved),
+    };
+    next();
+  } catch (err) {
+    console.error('User auth verification error:', err);
+    res.status(503).json({ error: 'Vérification d’identité temporairement indisponible.' });
+  }
 }

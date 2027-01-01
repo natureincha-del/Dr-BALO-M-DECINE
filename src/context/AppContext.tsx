@@ -1,8 +1,13 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updateProfile,
   User,
 } from 'firebase/auth';
 import {
@@ -20,6 +25,7 @@ import {
 import {
   AppRoute,
   DownloadRecord,
+  EconomySnapshot,
   FavoriteRecord,
   Language,
   MockExamRecord,
@@ -32,7 +38,13 @@ import {
   VideoResource,
   ViewedCaseRecord,
 } from '../types.ts';
-import { fetchCatalog, fetchPublicVideos } from '../lib/api.ts';
+import {
+  apiPurchaseVideo,
+  apiValidateLesson,
+  fetchCatalog,
+  fetchEconomyMe,
+  fetchPublicVideos,
+} from '../lib/api.ts';
 import {
   auth,
   db,
@@ -44,6 +56,15 @@ import {
   testFirestoreConnection,
 } from '../lib/firebase.ts';
 import { localStore } from '../lib/storage.ts';
+import { ToastContainer, ToastItem, ToastKind } from '../components/ToastContainer.tsx';
+import { ExitConfirmModal } from '../components/ExitConfirmModal.tsx';
+
+interface RouteHistoryEntry {
+  route: AppRoute;
+  specialtyId: string | null;
+  caseId: string | null;
+  chapterId: string | null;
+}
 
 interface AppContextValue {
   lang: Language;
@@ -53,6 +74,12 @@ interface AppContextValue {
   activeCaseId: string | null;
   activeChapterId: string | null;
   navigate: (route: AppRoute, params?: { specialtyId?: string; caseId?: string; chapterId?: string }) => void;
+  goBack: () => void;
+  pushBackOverlay: (id: string, closeFn: () => void) => void;
+  popBackOverlay: (id: string) => void;
+
+  // Toasts
+  showToast: (kind: ToastKind, title: string, message?: string) => void;
 
   // Catalog
   specialties: Specialty[];
@@ -69,10 +96,35 @@ interface AppContextValue {
   user: User | null;
   profile: StudentUserProfile | null;
   userRole: UserRole | 'guest';
+  hasBlueBadge: boolean;
   signInWithGoogle: () => Promise<void>;
+  registerWithEmail: (params: {
+    firstName: string;
+    lastName: string;
+    email: string;
+    password: string;
+  }) => Promise<void>;
+  signInWithEmail: (email: string, password: string) => Promise<void>;
+  sendPasswordReset: (email: string) => Promise<void>;
+  resendVerificationEmail: () => Promise<void>;
   getIdToken: () => Promise<string | null>;
   logout: () => Promise<void>;
-  updateProfileInfo: (patch: { displayName?: string; university?: string; yearOfStudy?: string }) => Promise<void>;
+  updateProfileInfo: (patch: {
+    displayName?: string;
+    firstName?: string;
+    lastName?: string;
+    university?: string;
+    yearOfStudy?: string;
+    photoURL?: string;
+  }) => Promise<void>;
+
+  // Economy & Rewards
+  economy: EconomySnapshot | null;
+  economyLoading: boolean;
+  refreshEconomy: () => Promise<void>;
+  applyEconomySnapshot: (snap: EconomySnapshot) => void;
+  validateLesson: (specialtyId: string, lessonId: string, lessonTitleFr: string) => Promise<boolean>;
+  purchaseVideo: (videoId: string) => Promise<boolean>;
 
   // Student progress (Firestore if signed in, localStorage if guest)
   submissions: StoredSubmission[];
@@ -83,7 +135,7 @@ interface AppContextValue {
   recordViewedCase: (c: PublicCaseSummary) => Promise<void>;
   recordSubmission: (receipt: SubmissionReceipt, answers: Record<string, string>) => Promise<void>;
   toggleFavorite: (c: PublicCaseSummary) => Promise<void>;
-  recordDownload: (caseId: string, caseTitle: string, docType: 'enonce' | 'correction') => Promise<void>;
+  recordDownload: (caseId: string, caseTitle: string, docType: 'enonce' | 'correction' | 'certificate') => Promise<void>;
   recordMockExam: (title: string, durationMinutes: number, scoreTotal: number, maxScore: number, caseCount: number) => Promise<void>;
   clearLocalGuestData: () => void;
 
@@ -106,6 +158,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
   const [activeChapterId, setActiveChapterId] = useState<string | null>(null);
 
+  // Android back button stack & exit confirmation
+  const overlayStackRef = useRef<{ id: string; closeFn: () => void }[]>([]);
+  const routeRef = useRef<RouteHistoryEntry>({
+    route: 'home',
+    specialtyId: null,
+    caseId: null,
+    chapterId: null,
+  });
+  const [showExitModal, setShowExitModal] = useState(false);
+
+  // Toast notifications
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const showToast = useCallback((kind: ToastKind, title: string, message?: string) => {
+    const id = `t_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev.slice(-3), { id, kind, title, message }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((item) => item.id !== id));
+    }, 5000);
+  }, []);
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
   const [specialties, setSpecialties] = useState<Specialty[]>([]);
   const [cases, setCases] = useState<PublicCaseSummary[]>([]);
   const [videos, setVideos] = useState<VideoResource[]>([]);
@@ -120,11 +195,129 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [isFirestoreAdmin, setIsFirestoreAdmin] = useState(false);
   const [isFirestoreEditor, setIsFirestoreEditor] = useState(false);
 
+  const [economy, setEconomy] = useState<EconomySnapshot | null>(null);
+  const [economyLoading, setEconomyLoading] = useState(false);
+
   const [submissions, setSubmissions] = useState<StoredSubmission[]>(() => localStore.getSubmissions());
   const [favorites, setFavorites] = useState<FavoriteRecord[]>(() => localStore.getFavorites());
   const [downloads, setDownloads] = useState<DownloadRecord[]>(() => localStore.getDownloads());
   const [viewedCases, setViewedCases] = useState<ViewedCaseRecord[]>(() => localStore.getViewed());
   const [mockExams, setMockExams] = useState<MockExamRecord[]>(() => localStore.getMockExams());
+
+  const applyRouteEntry = useCallback((entry: RouteHistoryEntry) => {
+    routeRef.current = entry;
+    setRoute(entry.route);
+    setActiveSpecialtyId(entry.specialtyId);
+    setActiveCaseId(entry.caseId);
+    setActiveChapterId(entry.chapterId);
+  }, []);
+
+  // Initialize History API sentinel so Android physical back never immediately exits app
+  useEffect(() => {
+    const initial: RouteHistoryEntry = {
+      route: 'home',
+      specialtyId: null,
+      caseId: null,
+      chapterId: null,
+    };
+    window.history.replaceState({ drBalo: 'sentinel', entry: initial }, '');
+    window.history.pushState({ drBalo: 'route', entry: initial }, '');
+
+    const onPopState = (ev: PopStateEvent) => {
+      // 1. Always close the topmost open modal / drawer / video player first
+      if (overlayStackRef.current.length > 0) {
+        const top = overlayStackRef.current.pop();
+        if (top) {
+          top.closeFn();
+        }
+        window.history.pushState({ drBalo: 'route', entry: routeRef.current }, '');
+        return;
+      }
+
+      // 2. If exiting past sentinel on home, show exit confirmation dialog instead of leaving
+      const state = ev.state as { drBalo?: string; entry?: RouteHistoryEntry } | null;
+      if (state?.drBalo === 'route' && state.entry) {
+        applyRouteEntry(state.entry);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
+      if (routeRef.current.route !== 'home') {
+        const homeEntry: RouteHistoryEntry = {
+          route: 'home',
+          specialtyId: null,
+          caseId: null,
+          chapterId: null,
+        };
+        applyRouteEntry(homeEntry);
+        window.history.pushState({ drBalo: 'route', entry: homeEntry }, '');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
+      setShowExitModal(true);
+      window.history.pushState({ drBalo: 'route', entry: routeRef.current }, '');
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [applyRouteEntry]);
+
+  const pushBackOverlay = useCallback((id: string, closeFn: () => void) => {
+    overlayStackRef.current = overlayStackRef.current.filter((item) => item.id !== id);
+    overlayStackRef.current.push({ id, closeFn });
+  }, []);
+
+  const popBackOverlay = useCallback((id: string) => {
+    overlayStackRef.current = overlayStackRef.current.filter((item) => item.id !== id);
+  }, []);
+
+  const navigate = useCallback(
+    (nextRoute: AppRoute, params?: { specialtyId?: string; caseId?: string; chapterId?: string }) => {
+      const nextSp =
+        params?.specialtyId !== undefined
+          ? params.specialtyId
+          : nextRoute === 'specialty-detail' || nextRoute === 'cases'
+            ? routeRef.current.specialtyId
+            : null;
+      const nextCase =
+        params?.caseId !== undefined
+          ? params.caseId
+          : nextRoute === 'case-solve'
+            ? routeRef.current.caseId
+            : null;
+      const nextChapter =
+        params?.chapterId !== undefined
+          ? params.chapterId
+          : nextRoute === 'cases'
+            ? routeRef.current.chapterId
+            : null;
+
+      const entry: RouteHistoryEntry = {
+        route: nextRoute,
+        specialtyId: nextSp,
+        caseId: nextCase,
+        chapterId: nextChapter,
+      };
+      const cur = routeRef.current;
+      const changed =
+        cur.route !== entry.route ||
+        cur.specialtyId !== entry.specialtyId ||
+        cur.caseId !== entry.caseId ||
+        cur.chapterId !== entry.chapterId;
+
+      applyRouteEntry(entry);
+      if (changed) {
+        window.history.pushState({ drBalo: 'route', entry }, '');
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [applyRouteEntry],
+  );
+
+  const goBack = useCallback(() => {
+    window.history.back();
+  }, []);
 
   const setLang = useCallback(
     (next: Language) => {
@@ -142,23 +335,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [user],
   );
 
-  const navigate = useCallback(
-    (nextRoute: AppRoute, params?: { specialtyId?: string; caseId?: string; chapterId?: string }) => {
-      setRoute(nextRoute);
-      if (params?.specialtyId !== undefined) setActiveSpecialtyId(params.specialtyId);
-      else if (nextRoute !== 'specialty-detail' && nextRoute !== 'cases') setActiveSpecialtyId(null);
-
-      if (params?.caseId !== undefined) setActiveCaseId(params.caseId);
-      else if (nextRoute !== 'case-solve') setActiveCaseId(null);
-
-      if (params?.chapterId !== undefined) setActiveChapterId(params.chapterId);
-      else if (nextRoute !== 'cases') setActiveChapterId(null);
-
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    },
-    [],
-  );
-
   const loadCatalog = useCallback(async () => {
     setLoadingCatalog(true);
     setCatalogError(null);
@@ -173,7 +349,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (!spSnap.empty) {
           const overrideMap = new Map<string, Partial<Specialty>>();
           spSnap.forEach((d) => overrideMap.set(d.id, d.data() as Partial<Specialty>));
-          // Apply overrides to existing specialties
           mergedSpecialties = mergedSpecialties.map((sp) => {
             const ov = overrideMap.get(sp.id);
             if (!ov) return sp;
@@ -188,7 +363,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               parts: Array.isArray(ov.parts) && ov.parts.length > 0 ? ov.parts : sp.parts,
             };
           });
-          // Add newly created admin specialties
           overrideMap.forEach((ov, id) => {
             mergedSpecialties.push({
               id,
@@ -219,7 +393,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           vidSnap.forEach((d) => {
             const v = d.data() as VideoResource;
             if (!existingIds.has(d.id)) {
-              mergedVideos.push({ ...v, id: d.id, watchUrl: v.embedUrl });
+              const hidePaidUrl = Boolean(v.isPaid && v.storageProvider === 'firebase_storage');
+              mergedVideos.push({
+                ...v,
+                id: d.id,
+                embedUrl: hidePaidUrl ? '' : v.embedUrl || '',
+                watchUrl: hidePaidUrl ? '' : v.watchUrl || v.embedUrl || '',
+                isUploaded: Boolean(v.isUploaded || v.storageProvider === 'firebase_storage' || v.storageProvider === 'server_disk'),
+              });
             }
           });
         }
@@ -252,7 +433,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     loadCatalog();
   }, [loadCatalog]);
 
-  // Load user-specific records from Firestore once authenticated
   const loadUserRecords = useCallback(async (uid: string) => {
     try {
       const [subSnap, favSnap, dlSnap, viewSnap, examSnap] = await Promise.all([
@@ -293,11 +473,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const loadEconomyForUser = useCallback(async (firebaseUser: User, displayName?: string) => {
+    setEconomyLoading(true);
+    try {
+      const token = await firebaseUser.getIdToken();
+      const snap = await fetchEconomyMe(token, displayName || firebaseUser.displayName || undefined);
+      setEconomy(snap);
+    } catch (err) {
+      console.warn('Economy sync warning:', err);
+    } finally {
+      setEconomyLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
       if (!firebaseUser) {
         setProfile(null);
+        setEconomy(null);
         setIsFirestoreSuperAdmin(false);
         setIsFirestoreAdmin(false);
         setIsFirestoreEditor(false);
@@ -314,12 +508,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const userRef = doc(db, 'users', firebaseUser.uid);
         const snap = await getDoc(userRef);
         const now = new Date().toISOString();
+        let activeDisplayName = firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Étudiant';
+
         if (!snap.exists()) {
+          const parts = activeDisplayName.trim().split(/\s+/);
           const newProfile: StudentUserProfile = {
             uid: firebaseUser.uid,
-            displayName: (firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Étudiant').slice(0, 120),
+            displayName: activeDisplayName.slice(0, 120),
+            firstName: (parts[0] || '').slice(0, 80),
+            lastName: (parts.slice(1).join(' ') || '').slice(0, 80),
             email: (firebaseUser.email || '').slice(0, 200),
             preferredLanguage: lang,
+            photoURL: firebaseUser.photoURL && firebaseUser.photoURL.startsWith('https://') ? firebaseUser.photoURL.slice(0, 500) : '',
             role: 'student',
             disabled: false,
             createdAt: now,
@@ -327,12 +527,38 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           };
           await setDoc(userRef, newProfile);
           setProfile(newProfile);
+          setDoc(doc(db, 'publicProfiles', firebaseUser.uid), {
+            uid: firebaseUser.uid,
+            displayName: newProfile.displayName,
+            photoURL: newProfile.photoURL || '',
+            blueBadge:
+              firebaseUser.emailVerified &&
+              firebaseUser.email?.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase(),
+            yearOfStudy: '',
+            updatedAt: now,
+          }).catch(() => {});
         } else {
           const p = snap.data() as StudentUserProfile;
+          activeDisplayName = p.displayName || activeDisplayName;
           setProfile(p);
           if (p.preferredLanguage === 'en' || p.preferredLanguage === 'fr') {
             setLangState(p.preferredLanguage);
           }
+          const isSuperEmail =
+            firebaseUser.emailVerified &&
+            firebaseUser.email?.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
+          setDoc(
+            doc(db, 'publicProfiles', firebaseUser.uid),
+            {
+              uid: firebaseUser.uid,
+              displayName: (p.displayName || activeDisplayName).slice(0, 120),
+              photoURL: (p.photoURL || '').slice(0, 220000),
+              blueBadge: Boolean(p.blueBadge || isSuperEmail),
+              yearOfStudy: (p.yearOfStudy || '').slice(0, 80),
+              updatedAt: now,
+            },
+            { merge: true },
+          ).catch(() => {});
         }
 
         // Resolve role from signed Firebase ID token (email_verified + custom claims) and /admins/{uid}
@@ -384,7 +610,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setIsFirestoreEditor(hasEditor);
         }
 
-        await loadUserRecords(firebaseUser.uid);
+        await Promise.all([
+          loadUserRecords(firebaseUser.uid),
+          loadEconomyForUser(firebaseUser, activeDisplayName),
+        ]);
       } catch (error) {
         console.error('Auth profile load error:', error);
       } finally {
@@ -392,7 +621,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     });
     return unsubscribe;
-  }, [lang, loadUserRecords]);
+  }, [lang, loadUserRecords, loadEconomyForUser]);
 
   const userRole: UserRole | 'guest' = useMemo(() => {
     if (!user) return 'guest';
@@ -402,8 +631,70 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return 'student';
   }, [user, isFirestoreSuperAdmin, isFirestoreAdmin, isFirestoreEditor]);
 
+  const hasBlueBadge = useMemo(() => {
+    if (!user) return false;
+    if (userRole === 'SUPER_ADMIN') return true;
+    if (user.emailVerified && user.email?.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase()) return true;
+    if (economy?.blueBadge) return true;
+    if (profile?.blueBadge) return true;
+    return false;
+  }, [user, userRole, economy?.blueBadge, profile?.blueBadge]);
+
   const signInWithGoogle = useCallback(async () => {
     await signInWithPopup(auth, googleProvider);
+  }, []);
+
+  const registerWithEmail = useCallback(
+    async ({
+      firstName,
+      lastName,
+      email,
+      password,
+    }: {
+      firstName: string;
+      lastName: string;
+      email: string;
+      password: string;
+    }) => {
+      const cleanFirst = firstName.trim().slice(0, 80);
+      const cleanLast = lastName.trim().slice(0, 80);
+      const fullName = `${cleanFirst} ${cleanLast}`.trim().slice(0, 120);
+      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      if (fullName) {
+        await updateProfile(cred.user, { displayName: fullName }).catch(() => {});
+      }
+      const now = new Date().toISOString();
+      const newProfile: StudentUserProfile = {
+        uid: cred.user.uid,
+        displayName: fullName || email.split('@')[0],
+        firstName: cleanFirst,
+        lastName: cleanLast,
+        email: cred.user.email || email.trim(),
+        preferredLanguage: lang,
+        role: 'student',
+        disabled: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await setDoc(doc(db, 'users', cred.user.uid), newProfile);
+      setProfile(newProfile);
+      await sendEmailVerification(cred.user).catch(() => {});
+      showToast('success', 'Compte créé avec succès', 'Un e-mail de vérification vous a été envoyé.');
+    },
+    [lang, showToast],
+  );
+
+  const signInWithEmail = useCallback(async (email: string, password: string) => {
+    await signInWithEmailAndPassword(auth, email.trim(), password);
+  }, []);
+
+  const sendPasswordReset = useCallback(async (email: string) => {
+    await sendPasswordResetEmail(auth, email.trim());
+  }, []);
+
+  const resendVerificationEmail = useCallback(async () => {
+    if (!auth.currentUser) return;
+    await sendEmailVerification(auth.currentUser);
   }, []);
 
   const getIdToken = useCallback(async () => {
@@ -413,25 +704,125 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(async () => {
     await signOut(auth);
-  }, []);
+    showToast('info', 'Déconnexion effectuée');
+  }, [showToast]);
 
   const updateProfileInfo = useCallback(
-    async (patch: { displayName?: string; university?: string; yearOfStudy?: string }) => {
+    async (patch: {
+      displayName?: string;
+      firstName?: string;
+      lastName?: string;
+      university?: string;
+      yearOfStudy?: string;
+      photoURL?: string;
+    }) => {
       if (!user || !profile) return;
-      const updated = {
+      const updated: Record<string, string> = {
         displayName: (patch.displayName ?? profile.displayName).slice(0, 120),
+        firstName: (patch.firstName ?? profile.firstName ?? '').slice(0, 80),
+        lastName: (patch.lastName ?? profile.lastName ?? '').slice(0, 80),
         university: (patch.university ?? profile.university ?? '').slice(0, 160),
         yearOfStudy: (patch.yearOfStudy ?? profile.yearOfStudy ?? '').slice(0, 80),
         updatedAt: new Date().toISOString(),
       };
+      if (patch.photoURL !== undefined) {
+        updated.photoURL = patch.photoURL.slice(0, 220000);
+      }
       try {
         await updateDoc(doc(db, 'users', user.uid), updated);
-        setProfile({ ...profile, ...updated });
+        const mergedProfile = { ...profile, ...updated };
+        setProfile(mergedProfile);
+        const isSuperEmail =
+          user.emailVerified && user.email?.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
+        await setDoc(
+          doc(db, 'publicProfiles', user.uid),
+          {
+            uid: user.uid,
+            displayName: mergedProfile.displayName.slice(0, 120),
+            photoURL: (mergedProfile.photoURL || '').slice(0, 220000),
+            blueBadge: Boolean(mergedProfile.blueBadge || isSuperEmail),
+            yearOfStudy: (mergedProfile.yearOfStudy || '').slice(0, 80),
+            updatedAt: updated.updatedAt,
+          },
+          { merge: true },
+        ).catch(() => {});
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, `users/${user.uid}`);
       }
     },
     [user, profile],
+  );
+
+  const refreshEconomy = useCallback(async () => {
+    if (!auth.currentUser) return;
+    await loadEconomyForUser(auth.currentUser, profile?.displayName);
+  }, [loadEconomyForUser, profile?.displayName]);
+
+  const applyEconomySnapshot = useCallback((snap: EconomySnapshot) => {
+    setEconomy(snap);
+  }, []);
+
+  const validateLesson = useCallback(
+    async (specialtyId: string, lessonId: string, lessonTitleFr: string): Promise<boolean> => {
+      if (!auth.currentUser) {
+        showToast('info', 'Connexion requise', 'Connectez-vous pour valider une leçon et gagner des pièces.');
+        return false;
+      }
+      try {
+        const token = await auth.currentUser.getIdToken();
+        const res = await apiValidateLesson(token, specialtyId, lessonId, lessonTitleFr);
+        setEconomy(res.snapshot);
+        if (res.alreadyValidated) {
+          showToast('info', 'Leçon déjà validée', 'Les pièces ont déjà été créditées une seule fois.');
+          return true;
+        }
+        showToast(
+          'coins',
+          `+${res.coinsAwarded} pièces gagnées !`,
+          `Leçon validée : ${lessonTitleFr}`,
+        );
+        if (res.courseBadgeAwarded) {
+          showToast(
+            'badge',
+            `Badge d’honneur débloqué (+${res.courseBonusAwarded} pièces) !`,
+            res.courseBadgeAwarded.titleFr,
+          );
+        }
+        return true;
+      } catch (err) {
+        showToast('error', 'Erreur de validation', err instanceof Error ? err.message : 'Réessayez.');
+        return false;
+      }
+    },
+    [showToast],
+  );
+
+  const purchaseVideo = useCallback(
+    async (videoId: string): Promise<boolean> => {
+      if (!auth.currentUser) {
+        showToast('info', 'Connexion requise', 'Connectez-vous pour acheter une vidéo.');
+        return false;
+      }
+      try {
+        const token = await auth.currentUser.getIdToken();
+        const res = await apiPurchaseVideo(token, videoId);
+        setEconomy(res.snapshot);
+        if (res.alreadyOwned) {
+          showToast('info', 'Vidéo déjà débloquée', 'Accès permanent déjà actif, aucun second débit.');
+        } else {
+          showToast(
+            'success',
+            'Vidéo débloquée de façon permanente',
+            res.charged > 0 ? `${res.charged} pièces débitées.` : 'Accès activé gratuitement.',
+          );
+        }
+        return true;
+      } catch (err) {
+        showToast('error', 'Achat impossible', err instanceof Error ? err.message : 'Erreur inconnue.');
+        return false;
+      }
+    },
+    [showToast],
   );
 
   const recordViewedCase = useCallback(
@@ -461,7 +852,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             await setDoc(ref, record);
           }
         } catch {
-          // Non-fatal view telemetry
+          // Non-fatal
         }
       }
     },
@@ -559,7 +950,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const recordDownload = useCallback(
-    async (caseId: string, caseTitle: string, docType: 'enonce' | 'correction') => {
+    async (caseId: string, caseTitle: string, docType: 'enonce' | 'correction' | 'certificate') => {
       const id = `dl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const entry: DownloadRecord = {
         id,
@@ -651,6 +1042,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     activeCaseId,
     activeChapterId,
     navigate,
+    goBack,
+    pushBackOverlay,
+    popBackOverlay,
+    showToast,
     specialties,
     cases,
     videos,
@@ -663,10 +1058,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     user,
     profile,
     userRole,
+    hasBlueBadge,
     signInWithGoogle,
+    registerWithEmail,
+    signInWithEmail,
+    sendPasswordReset,
+    resendVerificationEmail,
     getIdToken,
     logout,
     updateProfileInfo,
+    economy,
+    economyLoading,
+    refreshEconomy,
+    applyEconomySnapshot,
+    validateLesson,
+    purchaseVideo,
     submissions,
     favorites,
     downloads,
@@ -681,7 +1087,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     stats,
   };
 
-  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+  return (
+    <AppContext.Provider value={value}>
+      {children}
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      <ExitConfirmModal
+        open={showExitModal}
+        onStay={() => setShowExitModal(false)}
+        onExit={() => {
+          setShowExitModal(false);
+          window.history.go(-2);
+        }}
+      />
+    </AppContext.Provider>
+  );
 }
 
 export function useApp() {

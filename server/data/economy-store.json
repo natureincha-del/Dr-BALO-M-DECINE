@@ -1,0 +1,48 @@
+{
+  "users": {
+    "NYQjBysU8VW1lkbilI1Q5ZFA9ET2": {
+      "uid": "NYQjBysU8VW1lkbilI1Q5ZFA9ET2",
+      "email": "coriapayafrica@gmail.com",
+      "displayName": "Dr BALO ",
+      "coins": 1000000,
+      "totalCoinsEarned": 1000000,
+      "totalCoinsSpent": 0,
+      "initialGrantClaimed": true,
+      "blueBadge": true,
+      "blueBadgeSource": "auto",
+      "blueBadgeUpdatedAt": "2027-01-01T02:08:06.537Z",
+      "completedLessons": {},
+      "completedSpecialtyCourses": [],
+      "badges": [],
+      "purchasedVideos": {},
+      "transactions": [
+        {
+          "id": "initial_superadmin_grant_NYQjBysU8VW1lkbilI1Q5ZFA9ET2",
+          "uid": "NYQjBysU8VW1lkbilI1Q5ZFA9ET2",
+          "type": "initial_admin_grant",
+          "amount": 1000000,
+          "balanceAfter": 1000000,
+          "reason": "Crédit initial unique du compte administrateur principal DR BALO MÉDECINE",
+          "createdAt": "2027-01-01T02:08:06.537Z"
+        }
+      ],
+      "examHistory": [],
+      "certificates": [],
+      "semesterBonusClaimed": [],
+      "lastActiveAt": "2027-01-01T02:08:06.537Z"
+    }
+  },
+  "auditLog": [
+    {
+      "id": "initial_superadmin_grant_NYQjBysU8VW1lkbilI1Q5ZFA9ET2",
+      "uid": "NYQjBysU8VW1lkbilI1Q5ZFA9ET2",
+      "type": "initial_admin_grant",
+      "amount": 1000000,
+      "balanceAfter": 1000000,
+      "reason": "Crédit initial unique du compte administrateur principal DR BALO MÉDECINE",
+      "createdAt": "2027-01-01T02:08:06.537Z"
+    }
+  ],
+  "certificatesByCode": {},
+  "superAdminGrantIssuedOnce": true
+}
